@@ -1,0 +1,1132 @@
+openapi: 3.1.0
+info:
+  title: Sindy API
+  version: 0.1.0
+  description: |
+    API ของ Sindy Personal Assistant (template: tutor)
+
+    - เงินทุกฟิลด์ที่ลงท้าย `Satang` เป็น **integer สตางค์** (100 สตางค์ = 1 บาท)
+    - เวลาเก็บ/รับส่งเป็น ISO 8601 UTC (timestamptz)
+    - ต้องมี session cookie `sindy_session` ที่ได้หลังยืนยัน OTP ทางอีเมล (LINE/LIFF จะเพิ่มภายหลัง)
+    - ทุก endpoint ตรวจ `user_id` จาก session และ template feature
+    - LINE webhook ยังไม่เปิดใช้งานในเวอร์ชันนี้ (จะเพิ่มภายหลังโดยเรียก service ชุดเดียวกัน)
+servers:
+  - url: http://localhost:3000
+    description: Local development
+tags:
+  - name: Auth
+  - name: Templates
+  - name: Students
+  - name: Schedules
+  - name: Series
+  - name: Revenue
+security:
+  - cookieAuth: []
+paths:
+  /api/templates/me:
+    get:
+      tags: [Templates]
+      summary: Template และ feature flags ของผู้ใช้ปัจจุบัน
+      responses:
+        "200":
+          description: สำเร็จ
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [user, template]
+                properties:
+                  user:
+                    $ref: "#/components/schemas/UserBrief"
+                  template:
+                    $ref: "#/components/schemas/TemplateConfig"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+  /api/me:
+    get:
+      tags: [Auth]
+      summary: ข้อมูลโปรไฟล์ผู้ใช้ปัจจุบัน
+      responses:
+        "200":
+          description: สำเร็จ
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  user:
+                    $ref: "#/components/schemas/User"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+    patch:
+      tags: [Auth]
+      summary: แก้ไขชื่อที่แสดงและราคาเริ่มต้น (ใช้ prefill)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                displayName:
+                  type: string
+                  maxLength: 100
+                defaultPriceType:
+                  type: string
+                  nullable: true
+                  enum: [per_hour, per_session, null]
+                defaultPriceAmountSatang:
+                  type: integer
+                  nullable: true
+                  minimum: 0
+            examples:
+              setDefault:
+                value:
+                  displayName: ครูมิ้นท์
+                  defaultPriceType: per_hour
+                  defaultPriceAmountSatang: 50000
+      responses:
+        "200":
+          description: สำเร็จ
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  user:
+                    $ref: "#/components/schemas/User"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+  /api/students:
+    get:
+      tags: [Students]
+      summary: รายชื่อนักเรียนพร้อมสถิติ (ไม่นับตารางที่ยกเลิก)
+      responses:
+        "200":
+          description: สำเร็จ
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  students:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/StudentWithStats"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+    post:
+      tags: [Students]
+      summary: เพิ่มนักเรียน
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name:
+                  type: string
+                  maxLength: 100
+                note:
+                  type: string
+                  maxLength: 500
+            examples:
+              create:
+                value:
+                  name: น้องมิว
+                  note: เรียนวันอังคาร/พฤหัส
+      responses:
+        "201":
+          description: สร้างสำเร็จ
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Student"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+  /api/students/{id}:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    patch:
+      tags: [Students]
+      summary: แก้ไขนักเรียน
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name:
+                  type: string
+                  maxLength: 100
+                note:
+                  type: string
+                  maxLength: 500
+      responses:
+        "200":
+          description: สำเร็จ
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Student"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    delete:
+      tags: [Students]
+      summary: ลบนักเรียน (ลบไม่ได้ถ้ามีตารางสอนอยู่)
+      responses:
+        "200":
+          description: ลบสำเร็จ
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Ok"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: นักเรียนมีตารางสอนอยู่ (`STUDENT_IN_USE`)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+  /api/schedules:
+    get:
+      tags: [Schedules]
+      summary: ดูตารางตามช่วงวันที่ (ตาม timezone ของผู้ใช้)
+      parameters:
+        - name: from
+          in: query
+          schema:
+            type: string
+            format: date
+          description: วันที่เริ่ม (YYYY-MM-DD) ตาม timezone ผู้ใช้
+        - name: to
+          in: query
+          schema:
+            type: string
+            format: date
+        - name: studentId
+          in: query
+          schema:
+            type: string
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [scheduled, cancelled]
+      responses:
+        "200":
+          description: สำเร็จ (summary ไม่นับ cancelled)
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [schedules, summary]
+                properties:
+                  schedules:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/ScheduleWithRevenue"
+                  summary:
+                    $ref: "#/components/schemas/ScheduleSummary"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+    post:
+      tags: [Schedules]
+      summary: สร้างตารางสอนเดี่ยว
+      description: |
+        ตรวจ overlap แบบ half-open `[start, end)` กับตารางที่ไม่ cancelled
+        ของผู้ใช้คนเดียวกัน ถ้าชนจะคืน 409 พร้อมรายการที่ชน
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - studentId
+                - date
+                - startTime
+                - endTime
+                - priceType
+                - priceAmountSatang
+              properties:
+                studentId:
+                  type: string
+                title:
+                  type: string
+                  maxLength: 200
+                  description: ถ้าไม่ส่งจะใช้ชื่อนักเรียน
+                date:
+                  type: string
+                  format: date
+                startTime:
+                  type: string
+                  example: "17:00"
+                endTime:
+                  type: string
+                  example: "18:30"
+                priceType:
+                  type: string
+                  enum: [per_hour, per_session]
+                priceAmountSatang:
+                  type: integer
+                  minimum: 0
+                  description: ราคาต่อชั่วโมงหรือต่อครั้ง ตาม priceType
+                note:
+                  type: string
+                  maxLength: 1000
+            examples:
+              hourly:
+                value:
+                  studentId: 6f1c6e6e-0000-4000-8000-000000000001
+                  date: "2026-12-02"
+                  startTime: "17:00"
+                  endTime: "18:30"
+                  priceType: per_hour
+                  priceAmountSatang: 50000
+                  note: บทที่ 3
+      responses:
+        "201":
+          description: สร้างสำเร็จ
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ScheduleWithRevenue"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /api/schedules/{id}:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    get:
+      tags: [Schedules]
+      summary: รายละเอียดตาราง
+      responses:
+        "200":
+          description: สำเร็จ
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ScheduleWithRevenue"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    patch:
+      tags: [Schedules]
+      summary: แก้ไขตาราง
+      description: |
+        ถ้าตารางถูก cancel จะแก้เวลา/ราคา/นักเรียน/ชื่อไม่ได้ (`CANCELLED_SCHEDULE_LOCKED`)
+        แต่แก้ `note` ได้ (ต้อง uncancel ก่อนแก้ข้อมูลอื่น)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                studentId:
+                  type: string
+                title:
+                  type: string
+                  maxLength: 200
+                date:
+                  type: string
+                  format: date
+                startTime:
+                  type: string
+                endTime:
+                  type: string
+                priceType:
+                  type: string
+                  enum: [per_hour, per_session]
+                priceAmountSatang:
+                  type: integer
+                  minimum: 0
+                note:
+                  type: string
+                  maxLength: 1000
+      responses:
+        "200":
+          description: สำเร็จ
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ScheduleWithRevenue"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: overlap หรือตารางถูก cancel
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+    delete:
+      tags: [Schedules]
+      summary: ลบตารางถาวร (hard delete)
+      responses:
+        "200":
+          description: ลบสำเร็จ
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Ok"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/schedules/{id}/cancel:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    post:
+      tags: [Schedules]
+      summary: ยกเลิกตาราง (soft cancel)
+      description: ตารางที่ cancel ยังอยู่ในประวัติแต่ไม่ถูกนับในรายได้และชั่วโมงรวม
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                reason:
+                  type: string
+                  maxLength: 500
+            examples:
+              withReason:
+                value:
+                  reason: นักเรียนป่วย
+      responses:
+        "200":
+          description: สำเร็จ
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ScheduleWithRevenue"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: ตารางถูกยกเลิกอยู่แล้ว (`INVALID_STATUS`)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+  /api/schedules/{id}/uncancel:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    post:
+      tags: [Schedules]
+      summary: ยกเลิกการ cancel
+      description: ตรวจ overlap ใหม่ ถ้าชนตารางที่ active จะคืน 409 และไม่เปลี่ยนสถานะ
+      responses:
+        "200":
+          description: สำเร็จ
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ScheduleWithRevenue"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: overlap (`SCHEDULE_OVERLAP`) หรือสถานะไม่ถูกต้อง
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+  /api/schedule-series:
+    post:
+      tags: [Series]
+      summary: สร้างคลาสต่อเนื่อง (series + occurrences)
+      description: |
+        - `per_hour`: occurrence เก็บราคาต่อชั่วโมง และคำนวณรายได้ตามเวลาจริง
+        - `package`: กระจายราคาเหมาให้ occurrence ด้วย `base + เศษ 1 สตางค์`
+          ผลรวมเท่ากับราคาเหมาเป๊ะ และไม่ reprice เมื่อ cancel
+        - ตรวจ overlap ทุก occurrence ก่อนสร้าง ถ้าชนแม้ 1 ครั้งจะไม่สร้างทั้งชุด (atomic)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SeriesInput"
+            examples:
+              package:
+                value:
+                  studentId: 6f1c6e6e-0000-4000-8000-000000000001
+                  title: คลาสคณิต ม.3
+                  weekday: 0
+                  startDate: "2026-11-01"
+                  endDate: "2026-12-20"
+                  startTime: "10:00"
+                  endTime: "12:00"
+                  priceType: package
+                  priceAmountSatang: 800000
+      responses:
+        "201":
+          description: สร้างสำเร็จ
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SeriesDetail"
+        "400":
+          description: validation error หรือ `SERIES_NO_OCCURRENCE`
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /api/schedule-series/{id}:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    get:
+      tags: [Series]
+      summary: รายละเอียดคลาสและ occurrence ทั้งหมด
+      responses:
+        "200":
+          description: สำเร็จ
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SeriesDetail"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    patch:
+      tags: [Series]
+      summary: แก้ไขทั้งชุด (regenerate occurrences)
+      description: |
+        สร้าง occurrence ใหม่ทั้งชุดจากค่าที่ส่งมา (หรือค่าเดิม)
+        และคงสถานะ cancelled ไว้เฉพาะครั้งที่วันเวลาเริ่มไม่เปลี่ยน
+        ต้องผ่านการตรวจ overlap กับตารางนอก series ก่อน
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SeriesInput"
+      responses:
+        "200":
+          description: สำเร็จ
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SeriesDetail"
+        "400":
+          description: validation error หรือ `SERIES_NO_OCCURRENCE`
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+    delete:
+      tags: [Series]
+      summary: ลบคลาสทั้งชุด (hard delete)
+      responses:
+        "200":
+          description: ลบสำเร็จ
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Ok"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/revenue:
+    get:
+      tags: [Revenue]
+      summary: สรุปรายได้ (ไม่นับ cancelled)
+      parameters:
+        - name: from
+          in: query
+          schema:
+            type: string
+            format: date
+          description: ค่าเริ่มต้นคือวันที่ 1 ของเดือนปัจจุบัน
+        - name: to
+          in: query
+          schema:
+            type: string
+            format: date
+          description: ค่าเริ่มต้นคือวันสุดท้ายของเดือนปัจจุบัน
+        - name: studentId
+          in: query
+          schema:
+            type: string
+      responses:
+        "200":
+          description: สำเร็จ
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RevenueSummary"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+  /api/prefill:
+    get:
+      tags: [Schedules]
+      summary: ราคา prefill สำหรับนักเรียน
+      description: ลำดับความสำคัญ = ราคาล่าสุดของนักเรียน → ราคาเริ่มต้นของผู้ใช้ → ว่าง
+      parameters:
+        - name: studentId
+          in: query
+          schema:
+            type: string
+      responses:
+        "200":
+          description: สำเร็จ
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Prefill"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/docs:
+    get:
+      tags: [Auth]
+      summary: Swagger UI
+      security: []
+      responses:
+        "200":
+          description: หน้า Swagger UI
+          content:
+            text/html:
+              schema:
+                type: string
+  /api/openapi:
+    get:
+      tags: [Auth]
+      summary: ไฟล์ OpenAPI YAML
+      security: []
+      responses:
+        "200":
+          description: ไฟล์สเปก
+          content:
+            application/yaml:
+              schema:
+                type: string
+components:
+  securitySchemes:
+    cookieAuth:
+      type: apiKey
+      in: cookie
+      name: sindy_session
+  parameters:
+    Id:
+      name: id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+  responses:
+    Unauthorized:
+      description: ยังไม่ได้เข้าสู่ระบบ (`401 UNAUTHORIZED`)
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    Forbidden:
+      description: ไม่มีสิทธิ์หรือ template ไม่รองรับ (`403 FORBIDDEN` / `FEATURE_NOT_ALLOWED`)
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    NotFound:
+      description: ไม่พบข้อมูลหรือไม่ใช่เจ้าของ (`404 NOT_FOUND`)
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    ValidationError:
+      description: ข้อมูลไม่ผ่าน validation (`400 VALIDATION_ERROR` / `INVALID_*`)
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    Conflict:
+      description: ข้อขัดแย้ง เช่น `SCHEDULE_OVERLAP` หรือ `INVALID_STATUS`
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+  schemas:
+    Ok:
+      type: object
+      required: [ok]
+      properties:
+        ok:
+          type: boolean
+          example: true
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code:
+              type: string
+              examples:
+                - SCHEDULE_OVERLAP
+                - VALIDATION_ERROR
+                - NOT_FOUND
+            message:
+              type: string
+              example: ช่วงเวลานี้ทับซ้อนกับตารางที่มีอยู่
+            details:
+              type: object
+              additionalProperties: true
+              example:
+                conflicts: []
+    UserBrief:
+      type: object
+      required: [id, displayName, timezone]
+      properties:
+        id:
+          type: string
+          format: uuid
+        displayName:
+          type: string
+        timezone:
+          type: string
+          example: Asia/Bangkok
+    User:
+      type: object
+      required:
+        - id
+        - displayName
+        - template
+        - timezone
+        - createdAt
+      properties:
+        id:
+          type: string
+          format: uuid
+        lineUserId:
+          type: string
+          nullable: true
+        email:
+          type: string
+          format: email
+          nullable: true
+          description: อีเมลที่ยืนยันแล้ว (NULL สำหรับบัญชีที่มาจาก LINE หรือโปรไฟล์เดิม)
+        emailVerifiedAt:
+          type: string
+          format: date-time
+          nullable: true
+        displayName:
+          type: string
+        template:
+          type: string
+          enum: [tutor]
+        timezone:
+          type: string
+          example: Asia/Bangkok
+        defaultPriceType:
+          type: string
+          nullable: true
+          enum: [per_hour, per_session, package, null]
+        defaultPriceAmountSatang:
+          type: integer
+          nullable: true
+          minimum: 0
+        createdAt:
+          type: string
+          format: date-time
+    TemplateConfig:
+      type: object
+      required: [key, name, features, menus, routes]
+      properties:
+        key:
+          type: string
+          enum: [tutor]
+        name:
+          type: string
+        description:
+          type: string
+        features:
+          type: array
+          items:
+            type: string
+            enum:
+              - schedule.create
+              - schedule.view
+              - schedule.edit
+              - schedule.cancel
+              - schedule.series
+              - revenue.view
+        menus:
+          type: array
+          items:
+            type: object
+            required: [label, href, feature]
+            properties:
+              label:
+                type: string
+              href:
+                type: string
+              feature:
+                type: string
+        routes:
+          type: array
+          items:
+            type: string
+    Student:
+      type: object
+      required: [id, userId, name, note, createdAt]
+      properties:
+        id:
+          type: string
+          format: uuid
+        userId:
+          type: string
+          format: uuid
+        name:
+          type: string
+        note:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+    StudentWithStats:
+      allOf:
+        - $ref: "#/components/schemas/Student"
+        - type: object
+          required: [sessionCount, revenueSatang]
+          properties:
+            sessionCount:
+              type: integer
+            revenueSatang:
+              type: integer
+    PriceType:
+      type: string
+      enum: [per_hour, per_session, package]
+    ScheduleStatus:
+      type: string
+      enum: [scheduled, cancelled]
+    Schedule:
+      type: object
+      required:
+        - id
+        - userId
+        - studentId
+        - studentName
+        - title
+        - startAt
+        - endAt
+        - priceType
+        - priceAmountSatang
+        - status
+        - createdAt
+        - updatedAt
+      properties:
+        id:
+          type: string
+          format: uuid
+        userId:
+          type: string
+          format: uuid
+        studentId:
+          type: string
+          format: uuid
+        studentName:
+          type: string
+        seriesId:
+          type: string
+          format: uuid
+          nullable: true
+        seriesTitle:
+          type: string
+          nullable: true
+        title:
+          type: string
+        startAt:
+          type: string
+          format: date-time
+        endAt:
+          type: string
+          format: date-time
+        priceType:
+          $ref: "#/components/schemas/PriceType"
+        priceAmountSatang:
+          type: integer
+          description: ราคาต่อชั่วโมง (per_hour) หรือยอดต่อ occurrence (per_session/package)
+        status:
+          $ref: "#/components/schemas/ScheduleStatus"
+        cancelledAt:
+          type: string
+          format: date-time
+          nullable: true
+        cancelReason:
+          type: string
+          nullable: true
+        note:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+    ScheduleWithRevenue:
+      allOf:
+        - $ref: "#/components/schemas/Schedule"
+        - type: object
+          required: [revenueSatang, minutes]
+          properties:
+            revenueSatang:
+              type: integer
+              description: 0 เมื่อ cancelled
+            minutes:
+              type: integer
+    ScheduleSummary:
+      type: object
+      required:
+        - revenueSatang
+        - minutes
+        - sessionCount
+        - scheduledCount
+        - cancelledCount
+      properties:
+        revenueSatang:
+          type: integer
+          description: รวมเฉพาะ scheduled
+        minutes:
+          type: integer
+          description: รวมเฉพาะ scheduled
+        sessionCount:
+          type: integer
+          description: จำนวน scheduled ที่ถูกนับ
+        scheduledCount:
+          type: integer
+        cancelledCount:
+          type: integer
+    SeriesInput:
+      type: object
+      required:
+        - studentId
+        - weekday
+        - startDate
+        - endDate
+        - startTime
+        - endTime
+        - priceType
+        - priceAmountSatang
+      properties:
+        studentId:
+          type: string
+        title:
+          type: string
+          maxLength: 200
+        weekday:
+          type: integer
+          minimum: 0
+          maximum: 6
+          description: 0 = อาทิตย์, 1 = จันทร์ ... 6 = เสาร์
+        startDate:
+          type: string
+          format: date
+        endDate:
+          type: string
+          format: date
+        startTime:
+          type: string
+          example: "10:00"
+        endTime:
+          type: string
+          example: "12:00"
+        priceType:
+          type: string
+          enum: [per_hour, package]
+        priceAmountSatang:
+          type: integer
+          minimum: 0
+          description: ราคาต่อชั่วโมง (per_hour) หรือราคาเหมา (package) ต้อง > 0
+    ScheduleSeries:
+      type: object
+      required:
+        - id
+        - userId
+        - studentId
+        - studentName
+        - title
+        - weekday
+        - startDate
+        - endDate
+        - startTime
+        - endTime
+        - priceType
+        - priceAmountSatang
+        - hoursPerSession
+        - occurrenceCount
+        - pricePerHourSatang
+      properties:
+        id:
+          type: string
+          format: uuid
+        userId:
+          type: string
+          format: uuid
+        studentId:
+          type: string
+          format: uuid
+        studentName:
+          type: string
+        title:
+          type: string
+        weekday:
+          type: integer
+        startDate:
+          type: string
+          format: date
+        endDate:
+          type: string
+          format: date
+        startTime:
+          type: string
+        endTime:
+          type: string
+        priceType:
+          $ref: "#/components/schemas/PriceType"
+        priceAmountSatang:
+          type: integer
+        hoursPerSession:
+          type: number
+          example: 2
+        occurrenceCount:
+          type: integer
+        pricePerHourSatang:
+          type: integer
+          example: 50000
+        createdAt:
+          type: string
+          format: date-time
+    SeriesDetail:
+      type: object
+      required: [series, occurrences]
+      properties:
+        series:
+          $ref: "#/components/schemas/ScheduleSeries"
+        occurrences:
+          type: array
+          items:
+            $ref: "#/components/schemas/ScheduleWithRevenue"
+    RevenueSummary:
+      allOf:
+        - $ref: "#/components/schemas/ScheduleSummary"
+        - type: object
+          required: [from, to, byDay, byStudent]
+          properties:
+            from:
+              type: string
+              format: date
+            to:
+              type: string
+              format: date
+            byDay:
+              type: array
+              items:
+                type: object
+                required: [date, revenueSatang, minutes, sessionCount]
+                properties:
+                  date:
+                    type: string
+                    format: date
+                  revenueSatang:
+                    type: integer
+                  minutes:
+                    type: integer
+                  sessionCount:
+                    type: integer
+            byStudent:
+              type: array
+              items:
+                type: object
+                required:
+                  - studentId
+                  - studentName
+                  - revenueSatang
+                  - minutes
+                  - sessionCount
+                properties:
+                  studentId:
+                    type: string
+                  studentName:
+                    type: string
+                  revenueSatang:
+                    type: integer
+                  minutes:
+                    type: integer
+                  sessionCount:
+                    type: integer
+    Prefill:
+      type: object
+      required: [priceType, priceAmountSatang, source]
+      properties:
+        priceType:
+          type: string
+          nullable: true
+          enum: [per_hour, per_session, package, null]
+        priceAmountSatang:
+          type: integer
+          nullable: true
+        source:
+          type: string
+          enum: [student, default, none]
